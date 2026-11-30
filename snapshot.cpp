@@ -57,12 +57,7 @@ MachineState read_snapshot(const std::filesystem::path& path) {
     return state;
 }
 
-void write_snapshot(const DumpOptions& options, const MachineState& state) {
-    std::ofstream output(options.path, std::ios::binary);
-    if (!output) {
-        throw std::runtime_error("Cannot open output file: " + options.path.string());
-    }
-
+void write_snapshot(std::ostream& output, const DumpOptions& options, const MachineState& state) {
     write_word(output, state.pc);
     for (std::size_t i = 1; i < state.registers.size(); ++i) {
         write_word(output, state.registers[i]);
@@ -71,10 +66,6 @@ void write_snapshot(const DumpOptions& options, const MachineState& state) {
     write_word(output, options.size);
     output.write(reinterpret_cast<const char*>(state.memory.data() + options.address),
                  options.size);
-    output.close();
-    if (!output) {
-        throw std::runtime_error("Cannot write output file: " + options.path.string());
-    }
 }
 
 }

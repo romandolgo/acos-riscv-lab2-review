@@ -20,7 +20,11 @@ void check_access(std::uint32_t address, std::size_t size) {
 
 }
 
-Cache::Cache(Memory& memory, ReplacementPolicy policy) : memory_(memory), policy_(policy) {}
+Cache::Cache(Memory& memory, ReplacementPolicy policy) : memory_(memory), policy_(policy) {
+    if (memory_.size() != MEMORY_SIZE) {
+        throw std::invalid_argument("Cache requires exactly MEMORY_SIZE bytes");
+    }
+}
 
 std::uint32_t Cache::fetch(std::uint32_t address) {
     return read(address, AccessWidth::Word, statistics_.instructions);

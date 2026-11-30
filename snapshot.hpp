@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 
 #include "cache.hpp"
 
@@ -21,6 +22,6 @@ struct DumpOptions {
 };
 
 MachineState read_snapshot(const std::filesystem::path& path);
-void write_snapshot(const DumpOptions& options, const MachineState& state);
+void write_snapshot(std::ostream& output, const DumpOptions& options, const MachineState& state);
 
 }

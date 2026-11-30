@@ -2,7 +2,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -12,6 +11,7 @@
 
 #include "cache.hpp"
 #include "instruction.hpp"
+#include "output_file.hpp"
 #include "snapshot.hpp"
 #include "trace.hpp"
 
@@ -48,7 +48,26 @@ std::filesystem::path parse_path(const char* value) {
 
 bool same_file(const std::filesystem::path& left, const std::filesystem::path& right) {
     std::error_code error;
-    return std::filesystem::equivalent(left, right, error);
+    return left == right || std::filesystem::equivalent(left, right, error);
+}
+
+void check_output_paths(Options& options) {
+    const auto input = std::filesystem::weakly_canonical(std::filesystem::absolute(options.input));
+    if (options.dump) {
+        options.dump->path = riscv::resolve_output_path(options.dump->path);
+        if (same_file(input, options.dump->path)) {
+            throw std::invalid_argument("Dump and input must use different files");
+        }
+    }
+    if (!options.trace.empty()) {
+        options.trace = riscv::resolve_output_path(options.trace);
+        if (same_file(input, options.trace)) {
+            throw std::invalid_argument("Trace and input must use different files");
+        }
+        if (options.dump && same_file(options.dump->path, options.trace)) {
+            throw std::invalid_argument("Dump and trace must use different files");
+        }
+    }
 }
 
 Options parse_options(int argc, char** argv) {
@@ -74,13 +93,7 @@ Options parse_options(int argc, char** argv) {
     if (options.input.empty()) {
         throw std::invalid_argument("Input file must be specified with -i");
     }
-    if (options.dump && !options.trace.empty()) {
-        const auto dump = std::filesystem::weakly_canonical(options.dump->path);
-        const auto trace = std::filesystem::weakly_canonical(options.trace);
-        if (dump == trace || same_file(dump, trace)) {
-            throw std::invalid_argument("Dump and trace must use different files");
-        }
-    }
+    check_output_paths(options);
     return options;
 }
 
@@ -141,29 +154,29 @@ int main(int argc, char** argv) {
         auto lru_state = riscv::read_snapshot(options.input);
         auto bit_plru_state = lru_state;
         const auto lru = simulate(lru_state, riscv::ReplacementPolicy::Lru);
+        std::optional<riscv::OutputFile> dump;
         if (options.dump) {
-            riscv::write_snapshot(*options.dump, lru_state);
+            dump.emplace(options.dump->path, std::ios::binary);
+            riscv::write_snapshot(dump->stream(), *options.dump, lru_state);
+            dump->close();
         }
 
-        std::ofstream trace;
+        std::optional<riscv::OutputFile> trace;
         if (!options.trace.empty()) {
-            if (options.dump && same_file(options.dump->path, options.trace)) {
-                throw std::invalid_argument("Dump and trace must use different files");
-            }
-            trace.open(options.trace);
-            if (!trace) {
-                throw std::runtime_error("Cannot open trace file: " + options.trace.string());
-            }
+            trace.emplace(options.trace);
         }
         const auto bit_plru = simulate(bit_plru_state, riscv::ReplacementPolicy::BitPlru,
-                                       trace.is_open() ? &trace : nullptr);
-        if (trace.is_open()) {
-            trace.close();
-            if (!trace) {
-                throw std::runtime_error("Cannot write trace file: " + options.trace.string());
-            }
+                                       trace ? &trace->stream() : nullptr);
+        if (trace) {
+            trace->close();
         }
         print_statistics(lru, bit_plru);
+        if (dump) {
+            dump->publish();
+        }
+        if (trace) {
+            trace->publish();
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

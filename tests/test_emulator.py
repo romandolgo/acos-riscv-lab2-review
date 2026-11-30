@@ -274,7 +274,47 @@ class EmulatorTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Dump and trace must use different files", result.stderr)
-        self.assertEqual(trace.read_bytes(), source.read_bytes())
+        self.assertFalse(trace.exists())
+        self.assertTrue(dump.is_symlink())
+
+    def test_outputs_cannot_overwrite_input(self):
+        data = image([EBREAK])
+        source = self.directory / "input.bin"
+        source.write_bytes(data)
+        symlink = self.directory / "symlink.bin"
+        symlink.symlink_to(source.name)
+        hardlink = self.directory / "hardlink.bin"
+        hardlink.hardlink_to(source)
+
+        for destination in (source, symlink, hardlink):
+            for options in (("-t", destination), ("-o", destination, "0", "4")):
+                with self.subTest(options=options):
+                    result = self.invoke("-i", source, *options)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("input must use different files", result.stderr)
+                    self.assertEqual(source.read_bytes(), data)
+
+    def test_failed_trace_leaves_no_new_or_partial_dump(self):
+        source = self.directory / "input.bin"
+        source.write_bytes(image([EBREAK]))
+        dump = self.directory / "snapshot.bin"
+        bad_paths = [self.directory / "missing" / "trace.txt"]
+        if Path("/dev/full").exists():
+            bad_paths.append(Path("/dev/full"))
+
+        for trace in bad_paths:
+            for existing in (False, True):
+                with self.subTest(trace=trace, existing=existing):
+                    if existing:
+                        dump.write_bytes(b"original")
+                    result = self.invoke("-i", source, "-o", dump, "0", "4", "-t", trace)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                    expected = {source, dump} if existing else {source}
+                    self.assertEqual(set(self.directory.iterdir()), expected)
+                    if existing:
+                        self.assertEqual(dump.read_bytes(), b"original")
+                        dump.unlink()
 
 
 if __name__ == "__main__":
